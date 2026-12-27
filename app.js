@@ -67,7 +67,7 @@ async function pull() {
 }
 async function connect() {
   if (!window.Sync) return;
-  await Sync.start(async c => { cloud = c; if (c.owner) await pull(); pushAll(); if (["family", "progress"].includes(ui.view) && !document.activeElement?.matches("input,textarea")) draw(null, true); });
+  await Sync.start(async c => { cloud = c; if (c.owner) await pull(); else settled = true; pushAll(); if (["family", "progress"].includes(ui.view) && !document.activeElement?.matches("input,textarea")) draw(null, true); });
   const wake = () => { if (document.hidden) return; pushAll(); if (ui.view === "family") pull(); };
   document.addEventListener("visibilitychange", wake); addEventListener("online", wake); setInterval(wake, 60000);
 }
