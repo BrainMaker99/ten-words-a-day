@@ -127,6 +127,10 @@ let micOff = !Ear, rec = null, miss = { word: 0, line: 0 }, got = new Set();
 const NUM = { 2: "two", 5: "five", 6: "six", 8: "eight" };
 const bare = t => t.toLowerCase().replace(/’/g, "'").replace(/[^a-z0-9' ]/g, " ").split(/\s+/).filter(Boolean).map(x => NUM[x] || x);
 const byTimer = kind => micOff || miss[kind] >= 3;
+// The sentence to read, one span for each word, so words can be ticked off while the learner reads.
+const lineWords = x => x.eg.split(" ").map(t => `<span data-t="${esc(bare(t.replace(/\*/g, "")).join(" "))}" class="${t.includes("*") ? "key" : ""}">${esc(t.replace(/\*/g, ""))}</span>`).join(" ");
+const tick = heard => document.querySelectorAll("#line [data-t]").forEach(e => { const t = e.dataset.t.split(" "); e.classList.toggle("got", t.every(x => heard.has(x)) || (e.className.includes("key") && matches([...heard], ui.card))); });
+const showLine = on => { $("#line")?.classList.toggle("now", on); if (on) $("#line")?.scrollIntoView({ block: "center", behavior: "smooth" }); };
 const readIt = kind => rec ? stopEar() : byTimer(kind) ? readAloud(kind) : listen(kind);
 // Reading aloud without a microphone: the button counts the readings out, so it cannot be skipped with a quick tap.
 let reading = 0, heard2 = false;
@@ -137,14 +141,14 @@ async function readAloud(kind) {
   turn++; try { speechSynthesis.cancel(); } catch {}
   $("#saidit").disabled = $("#readit").disabled = true; $("#after").disabled = true;
   for (let i = 1; i <= times; i++) {
-    $(box).textContent = word ? `Read it aloud now: ${i} of 3. 大聲唸第 ${i} 次` : "Read the sentence aloud now. 現在大聲唸句子";
+    $(box).textContent = word ? `Read it aloud now: ${i} of 3. 大聲唸第 ${i} 次` : "Read the sentence below aloud now. 請大聲唸下面的句子。"; if (!word) showLine(true);
     $(btn).textContent = "Reading…"; await pause(ms);
     if (mine !== reading || ui.view !== "card" || ui.card !== w || !$(btn)) return;
   }
   const p = me(), m = mark(p, w), k = word ? 7 : 9; m[k] = m[k] || today(); touch(p); finish(p); save(p);
-  $(box).textContent = "Well done. 唸得很好！"; cardButtons();
+  showLine(false); $(box).textContent = "Well done. 唸得很好！"; cardButtons();
 }
-const cardText = () => { const m = mark(me(), ui.card); $("#heard").textContent = sayText(m); $("#readmsg").textContent = readText(m); cardButtons(); };
+const cardText = () => { showLine(false); const m = mark(me(), ui.card); $("#heard").textContent = sayText(m); $("#readmsg").textContent = readText(m); cardButtons(); };
 // Listening comes first, then reading, then the next word.
 function cardButtons() {
   const m = mark(me(), ui.card), a = $("#saidit"), b = $("#readit"), name = (k, ok) => `${byTimer(k) ? "" : "🎤 "}${ok ? "Read it again" : "Read it aloud"}`;
@@ -167,10 +171,10 @@ function listen(kind) {
   r.lang = "en-US"; r.maxAlternatives = 5; r.interimResults = !word; r.continuous = false;
   const here = () => rec === r && ui.view === "card" && ui.card === w;
   const heardAll = () => { const all = [...got], ok = x => got.has(x) || (x === w && matches(all, w)); return want.filter(x => !ok(x)); };
-  r.onresult = e => { if (here()) { texts = [...e.results].flatMap(x => [...x].map(y => y.transcript)); if (!word) $(box).textContent = `“${[...e.results].map(x => x[0].transcript).join(" ")}”`; } };
+  r.onresult = e => { if (here()) { texts = [...e.results].flatMap(x => [...x].map(y => y.transcript)); if (!word) tick(new Set([...got, ...texts.flatMap(bare)])); } };
   r.onerror = e => { err = e.error; };
   r.onend = () => {
-    if (!here()) return; rec = null;
+    if (!here()) return; rec = null; showLine(false);
     if (["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"].includes(err)) {
       micOff = true; cardText(); $(box).textContent = err === "not-allowed" ? "The microphone is blocked. Ask a parent to allow it in the browser's site settings, then reload. You can read with the timer for now." : "The microphone does not work here. Read with the timer instead."; return;
     }
@@ -178,7 +182,7 @@ function listen(kind) {
     let good = false, missed = [];
     if (word) good = matches(texts, w);
     // What was heard adds up over the tries, so a slow reader can finish the sentence in pieces.
-    else { texts.forEach(t => bare(t).forEach(x => got.add(x))); missed = [...new Set(heardAll())]; good = texts.length > 0 && !missed.includes(w) && heardAll().length <= want.length * .25; }
+    else { texts.forEach(t => bare(t).forEach(x => got.add(x))); tick(got); missed = [...new Set(heardAll())]; good = texts.length > 0 && !missed.includes(w) && heardAll().length <= want.length * .25; }
     if (good) { m[k] = m[k] || today(); miss[kind] = 0; got = new Set(); touch(p); finish(p); save(p); return say(missed.length ? `Well done. Practice this once more: ${missed.join(", ")}. 唸得很好！` : `The app heard ${word ? `“${w}”` : "every word"}. Well done. 唸得很好！`); }
     if (err === "network") return say("Listening did not work. Check the internet connection and try again.");
     miss[kind]++;
@@ -186,7 +190,7 @@ function listen(kind) {
     say(!texts.length ? "The app did not hear anything. Speak a little louder. 大聲一點，再試一次。" : word ? `The app heard “${texts[0]}”. Listen again and try once more. 再試一次。` : `Not heard yet: ${missed.join(", ")}. Try once more. 再試一次。`);
   };
   rec = r;
-  try { r.start(); $("#saidit").disabled = $("#readit").disabled = true; $(btn).disabled = false; $(btn).textContent = "Listening, tap to stop"; $(box).textContent = word ? `Say “${w}” now. 請唸單字。` : "Read the sentence now. 請唸句子。"; } catch { rec = null; micOff = true; cardText(); }
+  try { r.start(); $("#saidit").disabled = $("#readit").disabled = true; $(btn).disabled = false; $(btn).textContent = "Listening, tap to stop"; $(box).textContent = word ? `Say “${w}” now. 請唸單字。` : "Listening. Read the sentence below. 請唸下面的句子。"; if (!word) { tick(got); showLine(true); } } catch { rec = null; micOff = true; cardText(); }
 }
 let toastT; function say2(t) { $("#toast").textContent = t; clearTimeout(toastT); toastT = setTimeout(() => { $("#toast").textContent = ""; }, 5000); }
 
@@ -287,7 +291,7 @@ ${x.words.length ? `<ul class="steps">${[["Opened", x.opened], ["Listened", x.he
     const x = WORD[ui.card], s = SETS.find(s => s.id === x.set), i = s.words.indexOf(x), m = me().w[x.w];
     return `<section class="band">${`<div class="in card">${picture(x)}</div>`}</section><section class="in card plain"><p class="note">${esc(s.name)}, word ${i + 1} of 10</p><h1 class="word">${esc(x.w)}</h1><p class="zh" lang="zh-Hant">${x.zh}</p><p class="mean">${esc(x.mean)}</p>${speed()}
 <div class="say"><h2>The word <span lang="zh-Hant">單字</span></h2><p id="heard" role="status">${sayText(m)}</p><div class="row">${canHear() ? `<button class="go" data-do="hear" id="hear">${m[1] ? "Listen again" : "Listen"}</button>` : `<p class="note">This browser has no English voice.</p>`}<button class="alt" data-do="saidit" id="saidit">Read it aloud</button></div></div>
-<div class="say"><h2>The sentence <span lang="zh-Hant">句子</span></h2><p class="long">${esc(x.eg).replace(/\*(.+?)\*/, "<b>$1</b>")}</p><p id="readmsg" role="status">${readText(m)}</p><div class="row">${canHear() ? `<button class="go" data-do="sentence" id="hear2">Listen</button>` : ""}<button class="alt" data-do="readit" id="readit">Read it aloud</button></div></div>
+<div class="say"><h2>The sentence <span lang="zh-Hant">句子</span></h2><p id="readmsg" role="status">${readText(m)}</p><div class="line" id="line"><small>Read this sentence <span lang="zh-Hant">請唸這句</span></small><p>${lineWords(x)}</p></div><div class="row">${canHear() ? `<button class="go" data-do="sentence" id="hear2">Listen</button>` : ""}<button class="alt" data-do="readit" id="readit">Read it aloud</button></div></div>
 <label for="note">My notes <span lang="zh-Hant">我的筆記</span></label><input id="note" maxlength="80" autocomplete="off" placeholder="Anything that helps you remember" value="${esc(m[5])}">
 <div class="nav"><button class="alt" data-do="back">All words</button><button class="go" data-do="after" id="after">${i < 9 ? "Next word" : "Finish"}</button></div></section>`;
   },
